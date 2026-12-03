@@ -1,10 +1,12 @@
-# 📨 Teams Proactive Messaging — .NET 8 / AKS / Service Bus + Redis
+# 📨 Teams Proactive Messaging: .NET 8 / AKS / Service Bus + Redis
 
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0006--0765--4201-A6CE39?logo=orcid&logoColor=white)](https://orcid.org/0009-0006-0765-4201)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Azure](https://img.shields.io/badge/Cloud-Azure-0078D4?logo=microsoftazure&logoColor=white)](#)
 [![.NET](https://img.shields.io/badge/.NET-8.0--LTS-512BD4?logo=dotnet&logoColor=white)](#)
 [![AKS](https://img.shields.io/badge/Compute-AKS-326CE5?logo=kubernetes&logoColor=white)](#)
+[![CI](https://github.com/EdneiMonteiro/teams_msgs_dotnet/actions/workflows/ci.yml/badge.svg)](https://github.com/EdneiMonteiro/teams_msgs_dotnet/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/EdneiMonteiro/teams_msgs_dotnet)](https://github.com/EdneiMonteiro/teams_msgs_dotnet/releases)
 [![Last commit](https://img.shields.io/github/last-commit/EdneiMonteiro/teams_msgs_dotnet)](https://github.com/EdneiMonteiro/teams_msgs_dotnet/commits)
 
 Port em **.NET 8** da demo [`teams_msgs`](https://github.com/EdneiMonteiro/teams_msgs) (Node/TS), mantendo os mesmos componentes Azure: **Azure Service Bus** (fila), **Redis** (counters, índice de refs, cache e rate limit) e **Table Storage** (refs duráveis). A diferença é o compute: **AKS** + **KEDA** + **Istio** no lugar do ACA. Mesma proposta: envio de mensagens proativas 1:1 em massa via Microsoft Teams (Bot Framework), respeitando rate limits.
@@ -42,7 +44,7 @@ Em cenários de comunicação corporativa em massa via Teams, as alternativas co
 | **Microsoft Graph** | Possui throttling multi-nível (app, tenant, user); adequado para integração, não para broadcast massivo. |
 | **Bot Framework** | Canal nativo para notificações e proactive messaging; melhor suporte para escala, com rate limits dinâmicos. |
 
-Esta demo **não burla rate limits** — usa o canal certo. O envio depende do Teams App estar instalado para cada usuário (org-wide via Admin Center), o que faz o bot capturar uma `conversationReference` por usuário e usá-la depois para mandar mensagens 1:1 sem nova interação.
+Esta demo **não burla rate limits**: usa o canal certo. O envio depende do Teams App estar instalado para cada usuário (org-wide via Admin Center), o que faz o bot capturar uma `conversationReference` por usuário e usá-la depois para mandar mensagens 1:1 sem nova interação.
 
 ---
 
@@ -56,7 +58,7 @@ Mesma lógica, componentes Azure diferentes:
 | Fila | Azure Service Bus (queue `send-messages`) | **Azure Service Bus** (Standard) |
 | Cache / counters / rate-limit | Azure Cache for Redis (HMSET + HINCRBY + Lua bucket) | **Azure Managed Redis** (HMSET + HINCRBY + Lua bucket) |
 | Compute | Azure Container Apps + KEDA | **AKS + KEDA azure-servicebus + HPA CPU** |
-| Ingress | (não tinha — ACA built-in) | **AKS managed Istio + Gateway API + cert-manager + Let's Encrypt** |
+| Ingress | (não tinha; ACA built-in) | **AKS managed Istio + Gateway API + cert-manager + Let's Encrypt** |
 | Auth aos serviços | Connection string | **Connection string** (Storage, Service Bus, Redis em K8s Secret) |
 | Idempotência | `messageId` dedup do SB | **`messageId` dedup do SB** (Standard) |
 | DLQ | SB DLQ automática | **SB DLQ automática** (`maxDeliveryCount`) |
@@ -72,8 +74,8 @@ Mesma lógica, componentes Azure diferentes:
 - [Componentes Azure](#componentes-azure)
 - [Fluxo de funcionamento](#fluxo-de-funcionamento)
 - [Endpoints da API](#endpoints-da-api)
-- [Rate limit — token bucket Redis](#rate-limit--token-bucket-redis)
-- [Idempotência sem dedup nativa](#idempotência-sem-dedup-nativa)
+- [Rate limit: token bucket Redis](#rate-limit-token-bucket-redis)
+- [Idempotência: dedup nativa do Service Bus](#idempotência-dedup-nativa-do-service-bus)
 - [Counters em Redis](#counters-em-redis)
 - [Segurança](#segurança)
 - [Estrutura do projeto](#estrutura-do-projeto)
@@ -155,7 +157,7 @@ graph LR
 - **AKS = compute**: API com `HPA` por CPU + Worker com `KEDA azure-servicebus` 0→10. Control plane Free tier; 2 nodes `Standard_D2ds_v5` (OS disk efêmero).
 - **Connection strings**: API e Worker autenticam em Storage, Service Bus e Redis via connection string montada de um K8s Secret.
 
-### Detalhe — caminho de uma mensagem
+### Detalhe: caminho de uma mensagem
 
 ```mermaid
 flowchart LR
@@ -188,10 +190,10 @@ flowchart LR
 | App Registration | associado ao Azure Bot | Free | Identidade do bot (SingleTenant) |
 | Azure Bot | `bot-<seu-bot>` | F0 | Registro Bot Framework + canal Teams |
 | AKS | `aks-<seu-cluster>` | Base / Free control plane | Cluster gerenciado; nodes `Standard_D2ds_v5` x2, OS disk efêmero |
-| AKS add-on KEDA | nativo do cluster | — | Escala worker pela profundidade da fila do Service Bus |
-| AKS add-on Istio | `mesh enable` + `mesh enable-ingress-gateway` | — | Service mesh + Istio Gateway externo para ingress |
-| Gateway API CRDs | v1.2.0 | — | Padrão Kubernetes Gateway (substitui Ingress) |
-| cert-manager | jetstack/cert-manager v1.20.2 | — | Let's Encrypt automático via `gatewayHTTPRoute` solver |
+| AKS add-on KEDA | nativo do cluster | N/A | Escala worker pela profundidade da fila do Service Bus |
+| AKS add-on Istio | `mesh enable` + `mesh enable-ingress-gateway` | N/A | Service mesh + Istio Gateway externo para ingress |
+| Gateway API CRDs | v1.2.0 | N/A | Padrão Kubernetes Gateway (substitui Ingress) |
+| cert-manager | jetstack/cert-manager v1.20.2 | N/A | Let's Encrypt automático via `gatewayHTTPRoute` solver |
 | Storage Account | `sttmd…` | Standard_LRS | Table `conversationrefs` (refs duráveis) |
 | Service Bus | `sb-tmd…` | Standard | Fila `send-messages` (dedup nativa + DLQ) |
 | Azure Managed Redis | `redis-tmd…` | Balanced_B0 | Counters, índice de refs, cache de msg, token bucket |
@@ -202,7 +204,7 @@ flowchart LR
 
 ## Fluxo de funcionamento
 
-### Fase 1 — Registro de usuários (passivo)
+### Fase 1: Registro de usuários (passivo)
 
 ```mermaid
 sequenceDiagram
@@ -224,7 +226,7 @@ sequenceDiagram
     Note over Table: N refs duráveis<br/>RowKey = base64url(conversationId)
 ```
 
-### Fase 2 — Disparo do comunicado
+### Fase 2: Disparo do comunicado
 
 ```mermaid
 sequenceDiagram
@@ -276,7 +278,7 @@ sequenceDiagram
     API-->>Client: {progress, sent, failed, status}
 ```
 
-### Fase 3 — Tratamento de erros
+### Fase 3: Tratamento de erros
 
 ```mermaid
 flowchart TD
@@ -299,9 +301,9 @@ flowchart TD
 
 Três detalhes garantem que a vazão não colapse sob carga (validados no teste de 50k):
 
-- **Classificação de status correta** — o Bot Framework lança `ErrorResponseException`, que expõe o código HTTP em `Response.StatusCode` (não no topo). `BotHttpStatus.ExtractStatus` lê esse campo; sem isso, um `400` viraria status `0` → seria tratado como transitório → `Abandon` infinito.
-- **Timeout ≠ shutdown** — `TaskCanceledException` (timeout do HttpClient) deriva de `OperationCanceledException`. O worker só propaga o cancelamento quando o `stoppingToken` foi realmente cancelado (shutdown); um timeout vira falha transitória. Sem essa distinção, o timeout escapava dos `catch` e **derrubava o host** do worker (exit 0 → restart → perda de locks → reprocessamento).
-- **Timeout curto no conector** — `BotConnectorHttpClientFactory` injeta um `HttpClient` com `Worker:SendTimeout` (default **20s**) no conector do Bot. O default de 100s prenderia um slot de concorrência por mensagem lenta, estrangulando a vazão.
+- **Classificação de status correta:** o Bot Framework lança `ErrorResponseException`, que expõe o código HTTP em `Response.StatusCode` (não no topo). `BotHttpStatus.ExtractStatus` lê esse campo; sem isso, um `400` viraria status `0` → seria tratado como transitório → `Abandon` infinito.
+- **Timeout ≠ shutdown:** `TaskCanceledException` (timeout do HttpClient) deriva de `OperationCanceledException`. O worker só propaga o cancelamento quando o `stoppingToken` foi realmente cancelado (shutdown); um timeout vira falha transitória. Sem essa distinção, o timeout escapava dos `catch` e **derrubava o host** do worker (exit 0 → restart → perda de locks → reprocessamento).
+- **Timeout curto no conector:** `BotConnectorHttpClientFactory` injeta um `HttpClient` com `Worker:SendTimeout` (default **20s**) no conector do Bot. O default de 100s prenderia um slot de concorrência por mensagem lenta, estrangulando a vazão.
 
 | Parâmetro (values.yaml) | Default | Significado |
 |---|---:|---|
@@ -320,8 +322,8 @@ Três detalhes garantem que a vazão não colapse sob carga (validados no teste 
 | POST | `/api/send` | `x-api-key` | Enfileira N mensagens no Service Bus (batches) e retorna `202 Accepted` |
 | GET | `/api/jobs/{id}` | `x-api-key` | Progresso do job (Table Storage) |
 | GET | `/api/status` | `x-api-key` | Contagem de usuários registrados |
-| GET | `/healthz` | — | Liveness simples |
-| GET | `/readyz` | — | Readiness (Redis + Table Storage + Service Bus acessíveis) |
+| GET | `/healthz` | N/A | Liveness simples |
+| GET | `/readyz` | N/A | Readiness (Redis + Table Storage + Service Bus acessíveis) |
 
 ### `POST /api/send`
 
@@ -383,7 +385,7 @@ HTTP/1.1 202 Accepted
 }
 ```
 
-> ⚠️ **`repeat` multiplica `refs × repeat`** mensagens reais para o Bot Framework. Use com cuidado em produção — útil principalmente para load testing.
+> ⚠️ **`repeat` multiplica `refs × repeat`** mensagens reais para o Bot Framework. Use com cuidado em produção; útil principalmente para load testing.
 >
 > O `202 Accepted` é retornado **depois** que a API termina o streaming das referências e enfileira as mensagens. O HTTPRoute do Istio Gateway tem `timeouts.request: 600s` para suportar fan-outs grandes; ainda assim, o padrão de produção recomendado é mover o fan-out para um `BackgroundService` + `Channel<T>` e retornar 202 imediatamente.
 
@@ -414,7 +416,7 @@ HTTP/1.1 202 Accepted
 
 ---
 
-## Rate limit — token bucket Redis
+## Rate limit: token bucket Redis
 
 Idêntico ao repo original: um **token bucket Lua atômico no Redis**, **global** entre todas as réplicas do worker (não por pod). O worker adquire 1 token antes de cada envio ao Bot Framework:
 
@@ -431,7 +433,7 @@ tokens = math.min(capacity, tokens + elapsed * rate)
 if tokens >= 1 then tokens = tokens - 1; allowed = 1 end
 ```
 
-Como todos os workers competem pela **mesma chave** (`ratelimit:bot`), o limite é o teto **total** de envios — independente de quantas réplicas o KEDA criou.
+Como todos os workers competem pela **mesma chave** (`ratelimit:bot`), o limite é o teto **total** de envios, independente de quantas réplicas o KEDA criou.
 
 | Parâmetro (values.yaml) | Default | Significado |
 |---|---:|---|
@@ -442,7 +444,7 @@ Como todos os workers competem pela **mesma chave** (`ratelimit:bot`), o limite 
 
 ---
 
-## Idempotência — dedup nativa do Service Bus
+## Idempotência: dedup nativa do Service Bus
 
 O Service Bus (Standard) faz **deduplicação nativa** por `messageId`. O produtor gera um `messageId` determinístico, então reentregas/duplicatas dentro da janela de detecção são descartadas pelo broker:
 
@@ -451,13 +453,13 @@ O Service Bus (Standard) faz **deduplicação nativa** por `messageId`. O produt
 var messageId = $"{jobId}:{md5hex(rowKey)}:{repeatIndex}";
 ```
 
-A fila é criada com `requiresDuplicateDetection = true` e janela `PT10M` (Bicep). Não há tabela `sentmarks` nem escrita extra por mensagem — a idempotência fica a cargo do broker.
+A fila é criada com `requiresDuplicateDetection = true` e janela `PT10M` (Bicep). Não há tabela `sentmarks` nem escrita extra por mensagem: a idempotência fica a cargo do broker.
 
 ---
 
 ## Counters em Redis
 
-Contadores de job (`sent`, `failed`, `total`) ficam num hash Redis `job:{id}`, com `HINCRBY` atômico — igual ao repo original:
+Contadores de job (`sent`, `failed`, `total`) ficam num hash Redis `job:{id}`, com `HINCRBY` atômico, igual ao repo original:
 
 ```csharp
 // incremento atômico
@@ -469,7 +471,7 @@ var sent = await db.HashIncrementAsync($"job:{jobId}", "sent", 1);
 - O **payload da mensagem** (texto/AdaptiveCard) também mora no hash → o worker resolve via Redis (com `IMemoryCache` local como L1).
 - O **índice de refs** (`refs:active`, `SCARD`) dá contagem O(1) para `/api/status` e o total do job.
 
-`HINCRBY` é atômico no servidor Redis, então não há contenção como num registro único de Table Storage — by design.
+`HINCRBY` é atômico no servidor Redis, então não há contenção como num registro único de Table Storage (by design).
 
 ---
 
@@ -701,7 +703,7 @@ az bot update -g rg-<seu-rg> -n bot-<seu-bot> \
 1. Gere o pacote: `pwsh ./manifest/build.ps1 -AppId <APP_ID> -Fqdn <FQDN>` → cria `manifest/build/teams-msgs-dotnet-app.zip` (ignorado pelo `.gitignore`).
 2. Suba em **Teams Admin Center → Manage apps → Upload custom app**.
 3. **Setup policies → Global → Installed apps → Add apps** (org-wide).
-4. Propagação org-wide leva 24–48h. Para testes imediatos, instale manualmente em **Apps → Built for your org**.
+4. Propagação org-wide leva 24 a 48h. Para testes imediatos, instale manualmente em **Apps → Built for your org**.
 
 ---
 
@@ -728,7 +730,7 @@ O script:
 
 Resultado validado neste cluster (teste de carga de 50.000 refs):
 - **50.001 mensagens processadas** (job `completed`) em **~16 min**
-- **3.149 msg/min (~52,5 msg/s)** sustentado — no teto do rate limiter global (50/s)
+- **3.149 msg/min (~52,5 msg/s)** sustentado, no teto do rate limiter global (50/s)
 - KEDA escalou o worker **0→10→0** conforme a profundidade da fila do Service Bus
 
 ---
